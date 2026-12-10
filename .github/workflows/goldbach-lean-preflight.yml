@@ -1,0 +1,72 @@
+name: Goldbach optional Lean preflight
+on:
+  push:
+    branches:
+      - research/cloud-task-desk
+    paths:
+      - '.github/workflows/goldbach-lean-preflight.yml'
+      - '.goldbach/preflight-request.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Fetch official Goldbach project and verified CLI revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/CGandGameEngineLearner/goldbach-proofs.git "$RUNNER_TEMP/goldbach-upstream"
+          git clone https://github.com/Goldbach-Proofs/goldbach-proofs-cli.git "$RUNNER_TEMP/goldbach-cli"
+          git -C "$RUNNER_TEMP/goldbach-cli" checkout --detach 9a99f682e266a62ca9aede2c143b215b0bae000b
+          git -C "$RUNNER_TEMP/goldbach-upstream" rev-parse HEAD
+          cat "$RUNNER_TEMP/goldbach-upstream/lean/lean-toolchain"
+      - name: Install upstream Lean toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP/goldbach-upstream/lean"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
+          "$HOME/.elan/bin/lean" --version
+      - name: Download pinned Mathlib cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/goldbach-upstream/lean"
+          lake exe cache get
+      - name: Smoke test Mathlib compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/goldbach-upstream/lean"
+          mkdir -p "$GITHUB_WORKSPACE/results"
+          cat > GoldbachCloudSmoke.lean <<'LEAN'
+          import Mathlib
+
+          theorem goldbachCloudSmoke (a b : ℤ) : (a + b)^2 = a^2 + 2*a*b + b^2 := by
+            ring
+
+          #print axioms goldbachCloudSmoke
+          LEAN
+          lake env lean GoldbachCloudSmoke.lean 2>&1 | tee "$GITHUB_WORKSPACE/results/lean-smoke.txt"
+          lean --version > "$GITHUB_WORKSPACE/results/lean-version.txt"
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/results/upstream-revision.txt"
+      - name: Install and verify official Leck binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/results"
+          python3 "$RUNNER_TEMP/goldbach-cli/goldbach_cli.py" leck install 2>&1 | tee "$GITHUB_WORKSPACE/results/leck-install.txt"
+      - name: Upload diagnostic results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldbach-lean-preflight
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
