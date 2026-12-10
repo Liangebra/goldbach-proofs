@@ -1,0 +1,55 @@
+name: Goldbach live task desk
+on:
+  push:
+    branches:
+      - research/cloud-task-desk
+    paths:
+      - '.github/workflows/goldbach-task-desk.yml'
+      - '.goldbach/query-request.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  query:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch official public CLI
+        run: |
+          git clone --depth 1 https://github.com/Goldbach-Proofs/goldbach-proofs-cli.git "$RUNNER_TEMP/goldbach-cli"
+          git -C "$RUNNER_TEMP/goldbach-cli" rev-parse HEAD
+          python3 "$RUNNER_TEMP/goldbach-cli/goldbach_cli.py" --version
+      - name: Query live Goldbach tasks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          CLI="$RUNNER_TEMP/goldbach-cli/goldbach_cli.py"
+          date -u +%FT%TZ > results/queried-at.txt
+          git -C "$RUNNER_TEMP/goldbach-cli" rev-parse HEAD > results/cli-revision.txt
+          python3 "$CLI" tasks --problem goldbach --limit 1000 --ready-only --full-statement > results/ready.json
+          python3 "$CLI" tasks --problem goldbach --limit 1000 --include-challenges --full-statement > results/open.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ('ready', 'open'):
+              data = json.loads(Path(f'results/{name}.json').read_text())
+              tasks = data['tasks']
+              print(name, 'returned:', len(tasks), 'available:', data.get('available'))
+              keys = ('active_claims', 'reported_users', 'pending_verifications')
+              idle = [t for t in tasks if all(type(t.get(k)) is int and t[k] == 0 for k in keys)]
+              Path(f'results/{name}-idle.json').write_text(json.dumps(idle, ensure_ascii=False, indent=2))
+              print('Explicitly zero activity:', len(idle))
+              if tasks:
+                  print('Task fields:', sorted(tasks[0]))
+              for t in idle[:40]:
+                  print(json.dumps({k: t.get(k) for k in ('id', 'title', 'points', 'readiness', 'blocking_count')}, ensure_ascii=False))
+          PY
+      - name: Save public task snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldbach-live-task-desk
+          path: results/
+          retention-days: 7
+          if-no-files-found: warn
