@@ -14,36 +14,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Fetch official public CLI
-        run: |
-          git clone --depth 1 https://github.com/Goldbach-Proofs/goldbach-proofs-cli.git "$RUNNER_TEMP/goldbach-cli"
-          git -C "$RUNNER_TEMP/goldbach-cli" rev-parse HEAD
-          python3 "$RUNNER_TEMP/goldbach-cli/goldbach_cli.py" --version
-      - name: Query live Goldbach tasks
+      - name: Query exact task with official CLI and public catalogue
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p results
+          git clone --depth 1 https://github.com/Goldbach-Proofs/goldbach-proofs-cli.git "$RUNNER_TEMP/goldbach-cli"
+          git -C "$RUNNER_TEMP/goldbach-cli" rev-parse HEAD
           CLI="$RUNNER_TEMP/goldbach-cli/goldbach_cli.py"
-          date -u +%FT%TZ > results/queried-at.txt
-          git -C "$RUNNER_TEMP/goldbach-cli" rev-parse HEAD > results/cli-revision.txt
-          python3 "$CLI" tasks --problem goldbach --limit 1000 --ready-only --full-statement > results/ready.json
-          python3 "$CLI" tasks --problem goldbach --limit 1000 --include-challenges --full-statement > results/open.json
+          python3 "$CLI" --version
+          mkdir -p results
+          date -u +%FT%TZ | tee results/queried-at.txt
+          python3 "$CLI" tasks --problem goldbach --limit 10000 --include-challenges --full-statement > results/open.json
           python3 - <<'PY'
-          import json
+          import json, urllib.request
           from pathlib import Path
-          for name in ('ready', 'open'):
-              data = json.loads(Path(f'results/{name}.json').read_text())
-              tasks = data['tasks']
-              print(name, 'returned:', len(tasks), 'available:', data.get('available'))
-              keys = ('active_claims', 'reported_users', 'pending_verifications')
-              idle = [t for t in tasks if all(type(t.get(k)) is int and t[k] == 0 for k in keys)]
-              Path(f'results/{name}-idle.json').write_text(json.dumps(idle, ensure_ascii=False, indent=2))
-              print('Explicitly zero activity:', len(idle))
-              if tasks:
-                  print('Task fields:', sorted(tasks[0]))
-              for t in idle[:40]:
-                  print(json.dumps({k: t.get(k) for k in ('id', 'title', 'points', 'readiness', 'blocking_count')}, ensure_ascii=False))
+          target = 'L-goldbach-gou-function-field-goldbach'
+          d = json.loads(Path('results/open.json').read_text())
+          tasks = d['tasks']
+          matches = [t for t in tasks if t.get('id') == target]
+          print('OPEN_LIST', json.dumps({'returned':len(tasks),'available':d.get('available'),'target':matches},ensure_ascii=False))
+          url='https://www.goldbach.tech/api/catalogue-status?view=compact'
+          with urllib.request.urlopen(url,timeout=30) as resp:
+              cat=json.load(resp)
+          manifest=cat.get('manifest',[])
+          proved=set(cat.get('proved',[]))
+          found=[{'index':i,'id':v[0],'generated':v[1],'statement_sha256':v[2],'proved':i in proved} for i,v in enumerate(manifest) if v[0]==target]
+          print('CATALOGUE',json.dumps({'revision':cat.get('catalogue_revision'),'total':len(manifest),'target':found},ensure_ascii=False))
+          result={'target':target,'open_list_matches':matches,'open_list_returned':len(tasks),'open_list_available':d.get('available'),'catalogue_matches':found,'revision':cat.get('catalogue_revision')}
+          Path('results/target-status.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
           PY
       - name: Save public task snapshots
         if: always()
