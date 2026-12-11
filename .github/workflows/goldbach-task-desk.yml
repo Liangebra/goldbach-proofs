@@ -32,6 +32,8 @@ jobs:
           d = json.loads(Path('results/open.json').read_text())
           tasks = d['tasks']
           matches = [t for t in tasks if t.get('id') == target]
+          related=[t for t in tasks if any(k in t.get('id','').lower() for k in ('gou','sawin','function-field','pellet','shusterman','cohomolog','weil','singular-series'))]
+          print('RELATED_OPEN',json.dumps([{k:t.get(k) for k in ('id','points','readiness','active_claims','pending_verifications','plain_statement','statement')} for t in related],ensure_ascii=False))
           print('OPEN_LIST', json.dumps({'returned':len(tasks),'available':d.get('available'),'target':matches},ensure_ascii=False))
           url='https://www.goldbach.tech/api/catalogue-status?view=compact'
           with urllib.request.urlopen(url,timeout=30) as resp:
@@ -39,6 +41,26 @@ jobs:
           manifest=cat.get('manifest',[])
           proved=set(cat.get('proved',[]))
           found=[{'index':i,'id':v[0],'generated':v[1],'statement_sha256':v[2],'proved':i in proved} for i,v in enumerate(manifest) if v[0]==target]
+          related_cat=[{'id':v[0],'proved':i in proved} for i,v in enumerate(manifest) if any(k in v[0].lower() for k in ('gou','sawin','function-field','pellet','shusterman','cohomolog','weil','singular-series'))]
+          print('RELATED_CATALOGUE',json.dumps(related_cat,ensure_ascii=False))
+          try:
+              with urllib.request.urlopen('https://www.goldbach.tech/verified-imports.json',timeout=30) as resp:
+                  raw=json.load(resp)
+              Path('results/verified-imports.json').write_text(json.dumps(raw,ensure_ascii=False))
+              def walk(v):
+                  if isinstance(v,dict):
+                      for k,w in v.items():
+                          if any(t in k.lower() for t in ('gou','sawin','shusterman','pellet','cohomolog','weil','singularseries','longdivisor','functionfield','eulerproduct')):
+                              print('VERIFIED_KEY',k,str(w)[:500])
+                          yield from walk(w)
+                  elif isinstance(v,list):
+                      for w in v:
+                          yield from walk(w)
+                  elif isinstance(v,str) and any(t in v.lower() for t in ('gou','sawin','shusterman','pellet','cohomolog','weil','singularseries','longdivisor','functionfield','eulerproduct')):
+                      yield v
+              print('VERIFIED_MATCHES',json.dumps(list(dict.fromkeys(walk(raw)))[:300],ensure_ascii=False))
+          except Exception as exc:
+              print('VERIFIED_QUERY_ERROR',str(exc))
           print('CATALOGUE',json.dumps({'revision':cat.get('catalogue_revision'),'total':len(manifest),'target':found},ensure_ascii=False))
           result={'target':target,'open_list_matches':matches,'open_list_returned':len(tasks),'open_list_available':d.get('available'),'catalogue_matches':found,'revision':cat.get('catalogue_revision')}
           Path('results/target-status.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
