@@ -24,14 +24,18 @@ jobs:
           python3 "$CLI" --version
           mkdir -p results
           date -u +%FT%TZ | tee results/queried-at.txt
-          python3 "$CLI" tasks --problem goldbach --limit 10000 --include-challenges --full-statement > results/open.json
+          export GOLDBACH_SITE=https://www.goldbach.tech
+          if ! python3 "$CLI" tasks --problem goldbach --limit 10000 --include-challenges --full-statement > results/open.json 2> results/cli-error.txt; then
+            cat results/cli-error.txt >&2
+            printf '{"tasks":[],"cli_failed":true}\n' > results/open.json
+          fi
           python3 - <<'PY'
           import json, urllib.request
           from pathlib import Path
-          target = 'L-goldbach-gou-function-field-goldbach'
+          targets = {'L-goldbach-gou-function-field-goldbach','L-goldbach-gou-function-field-signed-long-divisor'}
           d = json.loads(Path('results/open.json').read_text())
           tasks = d['tasks']
-          matches = [t for t in tasks if t.get('id') == target]
+          matches = [t for t in tasks if t.get('id') in targets]
           related=[t for t in tasks if any(k in t.get('id','').lower() for k in ('gou','sawin','function-field','pellet','shusterman','cohomolog','weil','singular-series'))]
           print('RELATED_OPEN',json.dumps([{k:t.get(k) for k in ('id','points','readiness','active_claims','pending_verifications','plain_statement','statement')} for t in related],ensure_ascii=False))
           print('OPEN_LIST', json.dumps({'returned':len(tasks),'available':d.get('available'),'target':matches},ensure_ascii=False))
@@ -40,7 +44,7 @@ jobs:
               cat=json.load(resp)
           manifest=cat.get('manifest',[])
           proved=set(cat.get('proved',[]))
-          found=[{'index':i,'id':v[0],'generated':v[1],'statement_sha256':v[2],'proved':i in proved} for i,v in enumerate(manifest) if v[0]==target]
+          found=[{'index':i,'id':v[0],'generated':v[1],'statement_sha256':v[2],'proved':i in proved} for i,v in enumerate(manifest) if v[0] in targets]
           related_cat=[{'id':v[0],'proved':i in proved} for i,v in enumerate(manifest) if any(k in v[0].lower() for k in ('gou','sawin','function-field','pellet','shusterman','cohomolog','weil','singular-series'))]
           print('RELATED_CATALOGUE',json.dumps(related_cat,ensure_ascii=False))
           try:
@@ -62,7 +66,7 @@ jobs:
           except Exception as exc:
               print('VERIFIED_QUERY_ERROR',str(exc))
           print('CATALOGUE',json.dumps({'revision':cat.get('catalogue_revision'),'total':len(manifest),'target':found},ensure_ascii=False))
-          result={'target':target,'open_list_matches':matches,'open_list_returned':len(tasks),'open_list_available':d.get('available'),'catalogue_matches':found,'revision':cat.get('catalogue_revision')}
+          result={'targets':sorted(targets),'cli_failed':d.get('cli_failed',False),'open_list_matches':matches,'open_list_returned':len(tasks),'open_list_available':d.get('available'),'catalogue_matches':found,'revision':cat.get('catalogue_revision')}
           Path('results/target-status.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
           PY
       - name: Save public task snapshots
