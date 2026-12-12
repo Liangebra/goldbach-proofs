@@ -1,1 +1,1 @@
-Refresh open tasks for the next research selection.
+2026-12-12T10:22:39Z: Refresh the public task desk for the current Gou function-field targets (read only).
