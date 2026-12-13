@@ -1,0 +1,44 @@
+name: Public Lean compilation lab
+on:
+  push:
+    branches: ['ci/public-lean-lab']
+    paths:
+      - 'lean/PublicLeanLab.lean'
+      - 'lean/PublicLeanLab/**'
+      - 'lean/lean-toolchain'
+      - 'lean/lakefile.toml'
+      - 'lean/lake-manifest.json'
+      - '.github/workflows/public-lean-lab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: public-lean-lab
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@fe408643ea7367d8c0404a8be3975bb145f5fb64
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+          use-mathlib-cache: true
+      - name: Check public smoke test and optional public lemmas
+        working-directory: lean
+        shell: bash
+        run: |
+          set -euo pipefail
+          lake env lean PublicLeanLab.lean
+          if [[ -d PublicLeanLab ]]; then
+            while IFS= read -r -d '' file; do
+              lake env lean "$file"
+            done < <(find PublicLeanLab -type f -name '*.lean' -print0 | sort -z)
+          fi
